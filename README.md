@@ -1,0 +1,102 @@
+# QuantFlow
+
+QuantFlow is a production-oriented, non-custodial algorithmic-trading control plane for Indian retail accounts. Customers pay for the software through Razorpay, connect their own Zerodha account, monitor broker-held portfolios, run strategies in paper mode, and graduate to live execution only after server-side safety checks.
+
+> This repository does **not** pool client money or implement a QuantFlow wallet. Deposits, custody, and withdrawals remain with Zerodha. The withdrawal button sends the customer to Zerodha, where bank and payout verification remain broker-controlled.
+
+## What is included
+
+- Responsive dashboard with overview, strategies, portfolio, orders, risk, billing, and settings.
+- Three user-selectable themes: Institutional Dark, Premium Light, and Midnight Glass. The preference is saved locally for instant startup and to D1 for cross-device persistence.
+- Optional ChatGPT workspace identity for the hosted Site, with a safe demo identity for local paper-mode development.
+- D1/Drizzle schema for users, settings, encrypted broker connections, strategies, orders, subscriptions, webhook receipts, and audit events.
+- Zerodha login/token exchange, holdings, positions, margins, and order-placement adapters.
+- AES-256-GCM encryption for broker access tokens. Tokens are never returned to browser code.
+- Razorpay subscription creation plus raw-body HMAC-SHA256 webhook verification and duplicate-event handling.
+- Signed internal execution endpoint with timestamp/replay bounds, idempotent client order IDs, server-side risk checks, paper fills, and a live-order adapter.
+- Separate container-ready SMA strategy runner. It starts in paper mode and submits only signed order intents.
+- Unit tests, database migration, health endpoint, security guidance, and a production launch checklist.
+
+## Architecture
+
+```mermaid
+flowchart TD
+  U[Customer dashboard] --> A[Authenticated control plane]
+  A --> D[(D1 state and audit)]
+  A --> R[Razorpay subscriptions]
+  A --> Z[Zerodha OAuth-style login]
+  S[Strategy runner] -->|HMAC signed intent| E[Execution boundary]
+  E --> K[Risk and idempotency checks]
+  K -->|Paper| P[Simulated fill]
+  K -->|Live and enabled| B[Zerodha order API]
+  B --> C[Customer broker account]
+```
+
+The dashboard is a control plane, not a long-running trading process. `services/strategy-runner` is kept separate so an unavailable dashboard render cannot silently alter strategy logic, and so the runner can have independent scaling, health checks, and deployment permissions.
+
+## Local start
+
+Prerequisites: Node.js 22.13 or newer, npm, and Python 3.13 only if you want the strategy runner.
+
+1. Copy `.env.example` to `.env.local`.
+2. Keep `DEMO_MODE=true`, `STRATEGY_MODE=paper`, and `LIVE_TRADING_ENABLED=false`.
+3. Install the exact lockfile with `npm ci`.
+4. Generate or inspect migrations with `npm run db:generate`.
+5. Start the dashboard with `npm run dev`.
+6. Run validation with `npm test`.
+
+The local D1 binding is declared as `DB` in `.openai/hosting.json`. Apply `drizzle/0000_flat_rhino.sql` to the target D1 database before using account writes.
+
+## Provider setup
+
+### Zerodha
+
+Create a Kite Connect app and register this callback:
+
+```text
+https://YOUR_DOMAIN/api/broker/zerodha/callback
+```
+
+Set `KITE_API_KEY`, `KITE_API_SECRET`, and a random 32-byte base64 `TOKEN_ENCRYPTION_KEY`. The login route stores a short-lived CSRF state in an HttpOnly cookie. Kite access tokens are encrypted and treated as expired at 6:00 AM IST the following day.
+
+### Razorpay
+
+Create a monthly plan and set `RAZORPAY_PLAN_ID`. Configure this webhook URL:
+
+```text
+https://YOUR_DOMAIN/api/webhooks/razorpay
+```
+
+Subscribe to subscription lifecycle events and set a dedicated `RAZORPAY_WEBHOOK_SECRET`. The handler verifies the signature against the unparsed request body and deduplicates `x-razorpay-event-id`.
+
+## Live-mode invariant
+
+Live execution remains blocked unless all of the following hold at request time:
+
+1. `LIVE_TRADING_ENABLED=true` on the server.
+2. The customer has a connected, unexpired Zerodha session.
+3. The subscription is active.
+4. At least 30 paper trades and a 50% paper win rate are recorded.
+5. The customer types `ENABLE LIVE`.
+6. The strategy is stored as live and running.
+7. The order passes the kill switch, market, exchange, daily-loss, frequency, quantity, and position-exposure checks.
+8. The internal request has a valid HMAC signature no older than 60 seconds.
+9. The `clientOrderId` has never been submitted before.
+
+Do not weaken these checks in browser code. UI controls are explanatory; the server is authoritative.
+
+## Strategy runner
+
+The reference runner expects a candle feed returning `[{"timestamp":"...","close":241.2}]` or `{ "candles": [...] }`. It evaluates a 20/50 SMA crossover, persists an emission ledger in SQLite WAL mode, constructs deterministic order IDs, and calls the execution endpoint with a signed request.
+
+```bash
+python -m unittest services/strategy-runner/test_runner.py
+```
+
+Build it with the included Dockerfile and mount `/data` on durable storage. Use different secrets and deployment identities for test and production.
+
+## Production boundary
+
+This is deployable application code, but a real-money launch also requires broker/exchange onboarding, security review, incident response, observability, regulatory approval, and a legal decision on whether your product is an algo provider, adviser, or regulated portfolio service. The current SEBI retail-algo framework applies to brokers from 1 April 2026; do not enable live onboarding until your broker and counsel confirm the exact registration and approval path for each strategy.
+
+See [SECURITY.md](SECURITY.md) and [docs/production-checklist.md](docs/production-checklist.md) before connecting real funds.
