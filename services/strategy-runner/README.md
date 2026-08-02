@@ -1,7 +1,9 @@
 # QuantFlow strategy runner
 
-This process is intentionally separate from the dashboard. It consumes a normalised candle feed, evaluates the reference SMA crossover, and sends signed order intents to `/api/execution/order`. The dashboard remains the only execution boundary and repeats all pre-trade checks.
+The runner is the signal process. It never receives Kite credentials and cannot call the broker directly. In live mode it retrieves signed, normalised candles from `/api/market/candles` and submits signed order intents to `/api/execution/order`.
 
-The feed must return either an array or `{ "candles": [...] }`, where each candle contains `timestamp` and `close`. The runner starts in `paper` mode. Set `STRATEGY_MODE=live` only after the dashboard live-readiness flow succeeds and the server live-trading switch is enabled.
+Live mode is deliberately redundant: `STRATEGY_MODE=live`, dashboard `LIVE_TRADING_ENABLED=true`, relay `LIVE_TRADING_ENABLED=true`, a running live strategy, a current broker session, and every readiness check must all agree before an order can reach Kite.
 
-The local SQLite file is an emission ledger, not the source of truth for orders. The dashboard database enforces the same `clientOrderId` uniqueness again.
+For paper development, `QUANTFLOW_FEED_URL` may point to a JSON array or `{ "candles": [...] }`. For live mode, use `QUANTFLOW_MARKET_DATA_URL`; QuantFlow obtains Kite candles through the static-IP relay.
+
+The local SQLite file prevents the same candle/signal from being emitted twice. D1 independently enforces `clientOrderId` uniqueness.

@@ -51,6 +51,7 @@ export const strategies = sqliteTable("strategies", {
   maxDailyLossPct: real("max_daily_loss_pct").notNull().default(2),
   maxPositionPct: real("max_position_pct").notNull().default(20),
   maxOrdersPerMinute: integer("max_orders_per_minute").notNull().default(5),
+  killSwitch: integer("kill_switch", { mode: "boolean" }).notNull().default(false),
   paperTrades: integer("paper_trades").notNull().default(0),
   paperWinRate: real("paper_win_rate").notNull().default(0),
   paperPnl: real("paper_pnl").notNull().default(0),
@@ -72,8 +73,10 @@ export const tradeOrders = sqliteTable("trade_orders", {
   mode: text("mode", { enum: ["paper", "live"] }).notNull(),
   status: text("status").notNull(),
   averagePrice: real("average_price"),
+  filledQuantity: integer("filled_quantity").notNull().default(0),
   realisedPnl: real("realised_pnl"),
   errorCode: text("error_code"),
+  statusMessage: text("status_message"),
   ...timestamps,
 }, (table) => [
   uniqueIndex("client_order_unique").on(table.clientOrderId),

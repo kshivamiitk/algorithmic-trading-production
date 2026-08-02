@@ -3,8 +3,8 @@ import { getDb } from "@/db";
 import { brokerConnections } from "@/db/schema";
 import { apiError, ensureUser, requireAppUser } from "@/lib/auth";
 import { encryptSecret, timingSafeEqualHex } from "@/lib/crypto";
-import { requiredEnv, runtimeEnv } from "@/lib/runtime";
-import { ZerodhaClient } from "@/lib/zerodha";
+import { requiredEnv } from "@/lib/runtime";
+import { createZerodhaClient } from "@/lib/zerodha-factory";
 
 function readCookie(request: Request, name: string) {
   return request.headers.get("cookie")?.split(";").map((part) => part.trim()).find((part) => part.startsWith(`${name}=`))?.slice(name.length + 1) ?? "";
@@ -29,8 +29,7 @@ export async function GET(request: Request) {
     if (!requestToken || !state || !timingSafeEqualHex(state, expectedState)) {
       return Response.json({ error: "Invalid or expired broker connection attempt" }, { status: 400 });
     }
-    const env = runtimeEnv();
-    const client = new ZerodhaClient(requiredEnv("KITE_API_KEY"), requiredEnv("KITE_API_SECRET"), env.KITE_API_ROOT);
+    const client = createZerodhaClient();
     const session = await client.exchangeRequestToken(requestToken);
     const encrypted = await encryptSecret(session.access_token, requiredEnv("TOKEN_ENCRYPTION_KEY"));
     const db = getDb();
